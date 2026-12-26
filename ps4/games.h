@@ -13,6 +13,7 @@
 #include <algorithm>
 #define STB_IMAGE_IMPLEMENTATION
 #define STBI_ONLY_PNG
+#define STBI_ONLY_JPEG
 #include "stb_image.h"
 #include "system.h"
 #include "ui.h"
@@ -36,27 +37,35 @@ static std::string sfoGet(const std::string &path, const char *key) {
     }
     return "";
 }
-// nearest-neighbour load into a w*h XRGB buffer, NULL if missing
+// loads a picture into a w*h XRGB buffer, averaged when it is larger, smooth when it is smaller; NULL if missing
 static uint32_t *image(const std::string &path, int w, int h) {
     int iw, ih, c;
     unsigned char *p = stbi_load(path.c_str(), &iw, &ih, &c, 3);
     if (!p) return 0;
     uint32_t *out = (uint32_t *)malloc((size_t)w * h * 4);
-    for (int y = 0; out && y < h; y++)
+    const bool larger = iw >= w && ih >= h;
+    for (int y = 0; out && !larger && y < h; y++) {
+        const int v = std::min(std::max((int)((y * 2 + 1) * 128ll * ih / h) - 128, 0), (ih - 1) * 256), j = std::min(v >> 8, std::max(ih - 2, 0));
+        const unsigned char *a = p + (size_t)j * iw * 3, *b = ih > 1 ? a + iw * 3 : a;
         for (int x = 0; x < w; x++) {
-            unsigned char *s = p + ((size_t)(y * ih / h) * iw + x * iw / w) * 3;
-            out[y * w + x] = s[0] << 16 | s[1] << 8 | s[2];
+            const int u = std::min(std::max((int)((x * 2 + 1) * 128ll * iw / w) - 128, 0), (iw - 1) * 256), i = std::min(u >> 8, std::max(iw - 2, 0)), next = iw > 1 ? 3 : 0;
+            auto at = [&](const unsigned char *s) { return (uint32_t)(s[i * 3] << 16 | s[i * 3 + 1] << 8 | s[i * 3 + 2]); };
+            const int s = std::min(u - i * 256, 255), t = std::min(v - j * 256, 255);
+            out[y * w + x] = ui::mix(ui::mix(at(a), at(a + next), s), ui::mix(at(b), at(b + next), s), t);
+        }
+    }
+    for (int y = 0; out && larger && y < h; y++)
+        for (int x = 0; x < w; x++) {
+            const int x0 = x * iw / w, x1 = std::max(x0 + 1, (x + 1) * iw / w), y0 = y * ih / h, y1 = std::max(y0 + 1, (y + 1) * ih / h);
+            unsigned sum[3] = {0, 0, 0}, n = (x1 - x0) * (y1 - y0);
+            for (int j = y0; j < y1; j++) {
+                const unsigned char *s = p + ((size_t)j * iw + x0) * 3;
+                for (int i = x0; i < x1; i++, s += 3) sum[0] += s[0], sum[1] += s[1], sum[2] += s[2];
+            }
+            out[y * w + x] = sum[0] / n << 16 | sum[1] / n << 8 | sum[2] / n;
         }
     stbi_image_free(p);
     return out;
-}
-// apps: system app categories (gde, gda...) and homebrew ids; patched games say "gp"
-static bool isApp(const ui::Game &g) {
-    std::string cat = sfoGet(g.meta + "/param.sfo", "CATEGORY");
-    if (cat.size() == 3 && !cat.compare(0, 2, "gd")) return true;
-    for (const char *p : {"CUSA", "SLUS", "SLES", "SCUS", "SCES", "SLPS", "SLPM", "SCPS", "NPUB", "NPEB"})
-        if (!g.id.compare(0, 4, p)) return false;
-    return true;
 }
 static void scan(std::vector<ui::Game> &list, const char *apps, const std::string &meta) {
     DIR *d = opendir(apps);
@@ -69,7 +78,7 @@ static void scan(std::vector<ui::Game> &list, const char *apps, const std::strin
         std::string name = g_language >= 0 ? sfoGet(dir + "/param.sfo", key) : "";
         if (name.empty()) name = sfoGet(dir + "/param.sfo", "TITLE");
         if (name.empty()) name = id;
-        list.push_back({id, name, dir, image(dir + "/icon0.png", 220, 220)});
+        list.push_back({id, name, dir, image(dir + "/icon0.png", ui::ICON, ui::ICON)});
     }
     closedir(d);
 }
@@ -80,6 +89,19 @@ static std::vector<ui::Game> loadGames() {
     std::sort(list.begin(), list.end(), [](const ui::Game &a, const ui::Game &b) { return a.name < b.name; });
     return list;
 }
+static bool sameFile(const std::string &a, const std::string &b) {
+    FILE *x = fopen(a.c_str(), "rb"), *y = fopen(b.c_str(), "rb");
+    bool same = x && y;
+    char p[4096], q[4096];
+    while (same) {
+        size_t n = fread(p, 1, sizeof(p), x), m = fread(q, 1, sizeof(q), y);
+        same = n == m && !memcmp(p, q, n);
+        if (!n) break;
+    }
+    if (x) fclose(x);
+    if (y) fclose(y);
+    return same;
+}
 static bool copy(const std::string &from, const std::string &to) {
     int in = open(from.c_str(), O_RDONLY), out = in < 0 ? -1 : open(to.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0777);
     static char b[65536];
@@ -88,7 +110,11 @@ static bool copy(const std::string &from, const std::string &to) {
         while ((n = read(in, b, sizeof(b))) > 0)
             if (write(out, b, n) != n) { n = -1; break; }
     if (in >= 0) close(in);
-    if (out >= 0) close(out);
+    if (out >= 0) {
+        if (fsync(out) != 0) n = -1;
+        close(out);
+    }
+    if (n == 0 && !sameFile(from, to)) n = -1; // read back: a half written file must not be started
     if (n != 0) notify((tr("Copy failed: ", "Ошибка копирования: ") + from).c_str());
     return n == 0;
 }
@@ -107,12 +133,23 @@ static bool remountSystem() { // nmount with MNT_UPDATE, read-write
 }
 static bool installDaemon() {
     const std::string app = "/mnt/sandbox/pfsmnt/" APP_ID "-app0/", dst = "/system/vsh/app/" DAEMON_ID "/";
-    if (!remountSystem()) return false;
-    for (const char *s : {"", "sce_sys", "sce_module", "Media"}) mkdir((dst + s).c_str(), 0777);
-    return copy(app + "daemon/daemon.self", dst + "eboot.bin") && copy(app + "Media/jb.prx", dst + "Media/jb.prx") &&
-           copy(app + "sce_module/libc.prx", dst + "sce_module/libc.prx") &&
-           copy(app + "sce_module/libSceFios2.prx", dst + "sce_module/libSceFios2.prx") &&
-           copy("/system/vsh/app/NPXS21007/sce_sys/param.sfo", dst + "sce_sys/param.sfo");
+    const std::pair<std::string, std::string> files[] = { // the program itself last: it starts only with the rest in place
+        {app + "Media/jb.prx", dst + "Media/jb.prx"},
+        {app + "sce_module/libc.prx", dst + "sce_module/libc.prx"},
+        {app + "sce_module/libSceFios2.prx", dst + "sce_module/libSceFios2.prx"},
+        {"/system/vsh/app/NPXS21007/sce_sys/param.sfo", dst + "sce_sys/param.sfo"},
+        {app + "daemon/daemon.self", dst + "eboot.bin"}};
+    bool writable = false;
+    for (auto &f : files) {
+        if (sameFile(f.first, f.second)) continue; // nothing to change: /system stays read-only
+        if (!writable) {
+            if (!remountSystem()) return false;
+            for (const char *s : {"", "sce_sys", "sce_module", "Media"}) mkdir((dst + s).c_str(), 0777);
+            writable = true;
+        }
+        if (!copy(f.first, f.second)) return false;
+    }
+    return true;
 }
 static const char *setRedirect(bool on) {
     if (!on) {
@@ -132,19 +169,6 @@ static const char *setRedirect(bool on) {
         return tr("The main menu pin did not start", "Фиксация главного меню не запустилась");
     }
     return tr("Main menu pinned: the PS button opens Orbita", "Главное меню зафиксировано: кнопка PS открывает Орбиту");
-}
-static bool sameFile(const std::string &a, const std::string &b) {
-    FILE *x = fopen(a.c_str(), "rb"), *y = fopen(b.c_str(), "rb");
-    bool same = x && y;
-    char p[4096], q[4096];
-    while (same) {
-        size_t n = fread(p, 1, sizeof(p), x), m = fread(q, 1, sizeof(q), y);
-        same = n == m && !memcmp(p, q, n);
-        if (!n) break;
-    }
-    if (x) fclose(x);
-    if (y) fclose(y);
-    return same;
 }
 static bool daemonAlive() {
     FILE *f = fopen(BEAT, "r");

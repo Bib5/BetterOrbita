@@ -99,7 +99,7 @@ static void drawLibrary(uint32_t *fb, FT_Face f, const uint32_t *base, const Tot
     for (int i = top; i < (int)d.sets.size() && i < top + 7; i++) {
         const TrophySet &s = d.sets[i];
         int y = 176 + (i - top) * 112, total = s.trophies.size();
-        if (i == row) rrect(fb, 112, y, 1696, 106, 20, 0xffffff, 50);
+        if (i == row) focus.aim(LIST + 3, i, 112, y, 1696, 106, 4, Focus::LIT, 0);
         const uint32_t *icon = 0;
         for (auto &g : all)
             if (g.id == s.game) icon = g.icon;
@@ -156,10 +156,9 @@ static void drawDash(uint32_t *fb, FT_Face f, const Totals &d, bool ready, bool 
     using namespace ui;
     float e = t * t * (3 - 2 * t);
     int y = 560 + (int)((1 - e) * (H - 560)), a = (int)(255 * e);
-    for (int i = 0; i < 3; i++) rrect(fb, 96 + i * 584, y, 560, 340, 28, 0x0d1220, a * 225 / 255);
+    for (int i = 0; i < 3; i++) rrect(fb, 96 + i * 584, y, 560, 340, 16, CARD, a * 235 / 255);
     // trophies: the card that can be opened, so it carries the selection
-    rrect(fb, 92, y - 4, 568, 348, 32, 0xffffff, a);
-    rrect(fb, 96, y, 560, 340, 28, 0x0d1220, a);
+    if (t > 0.5f) focus.aim(WIDGETS, 0, 96, y, 560, 340, 16);
     art::draw(fb, art::CUP, 122, y + 30, 46, a);
     text(fb, f, 32, 184, y + 63, tr("Trophies", "Трофеи"), 0xffffff, a);
     if (!ready) text(fb, f, 26, 128, y + 140, tr("Loading...", "Загрузка..."), 0xffffff, a * 2 / 3);

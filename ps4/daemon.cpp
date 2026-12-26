@@ -53,6 +53,5 @@ int main() {
             sceKernelUsleep(5000);
         }
     } else notify(tr("Daemon: no access", "Служба: нет доступа"));
-    sceSystemServiceLoadExec("exit", 0);
-    return 0;
+    leave();
 }

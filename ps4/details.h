@@ -7,6 +7,7 @@
 #include <pthread.h>
 #include "art.h"
 #include "clock.h"
+#include "discord.h"
 
 struct Trophy { std::string name, text; int grade; bool unlocked; std::string when; };
 struct Details {
@@ -93,6 +94,11 @@ static void loadTrophies(Details &d, const ui::Game &g, int user) {
 }
 static Details loadDetails(const ui::Game &g, int user) {
     Details d;
+    if (g.id == DCORD_ID) {
+        d.info = {{tr("Title ID", "ID игры"), "-"}, {tr("Version", "Версия"), discord::version()}, {tr("Size", "Размер"), tr("part of Orbita", "часть Орбиты")},
+                  {"PS4", "github.com/Bib5/dcord-ps4"}, {tr("Made from", "Основано на"), "dcord, abhi245y"}, {tr("License", "Лицензия"), "AGPL-3.0"}};
+        return d;
+    }
     bool ext = g.meta.find("external") != std::string::npos;
     std::string root = ext ? "/mnt/ext0/user/" : "/user/", sfo = g.meta + "/param.sfo";
     uint64_t bytes = fileSize(root + "app/" + g.id + "/app.pkg") + fileSize(root + "patch/" + g.id + "/patch.pkg");

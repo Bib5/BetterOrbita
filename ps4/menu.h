@@ -48,9 +48,11 @@ static std::string keyboard(int user, const char *title, F present) { // keeps p
     }
     return out;
 }
-static bool uninstall(const std::string &id) {
+static int uninstall(const std::string &id) { // 0, or the console's error
     const char *lib = "/system/common/lib/libSceAppInstUtil.sprx";
     int (*init)() = (int (*)())sym(lib, "sceAppInstUtilInitialize");
     int (*del)(const char *) = (int (*)(const char *))sym(lib, "sceAppInstUtilAppUnInstall");
-    return init && del && init() >= 0 && del(id.c_str()) == 0;
+    if (!init || !del) return -1;
+    const int r = init();
+    return r < 0 ? r : del(id.c_str());
 }

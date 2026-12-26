@@ -5,6 +5,10 @@
 #include "graphics.h"
 #include "menu.h"
 #include "extra.h"
+#include "look.h"
+#include "guard.h"
+#include "once.h"
+#include "places.h"
 #include "details.h"
 #include "dash.h"
 #include "sfx.h"
@@ -23,7 +27,11 @@ static void die(const char *msg) {
 
 // menu actions
 enum Act { CANCEL, CLOSE_APP, INFO, RENAME, DELETE, DELETE_YES, NEW_FOLDER, PICK, RENAME_FOLDER, DELETE_FOLDER, DELETE_FOLDER_YES,
-           TAKE_OUT, PATCHES, REDIRECT, PS4_SETTINGS, REST, OFF, RESTART, SOUND };
+           TAKE_OUT, PATCHES, REDIRECT, PS4_SETTINGS, REST, OFF, RESTART, SOUND, MUSIC, PS4_HOME, MOVE_TAB, TO_TAB, TO_FOUND = TO_TAB + TABS, LOOK, LOOK_AT };
+// Titles that may be removed by writing them to this file (over FTP), a line each: the ones a new version of which was
+// just copied. Nothing else can be, so the file is no way to lose a game.
+#define REMOVE "/data/orbita/remove"
+static const std::set<std::string> removable = {"DCPS00001", "DCPS00002"};
 typedef std::vector<std::pair<std::string, Act>> Menu;
 
 static bool isFolder(const std::string &id) { return !id.compare(0, 2, "F:"); }
@@ -51,6 +59,7 @@ int main() {
     sceSysmoduleLoadModule(ORBIS_SYSMODULE_IME_DIALOG);
     std::vector<ui::Game> all, games; // everything installed / the tiles on screen
     std::set<std::string> apps;       // ids in "all" that are apps, not games
+    std::map<std::string, int> found_at, places; // the tab of every title: as found out, and as chosen by hand
     std::vector<Folder> folders;     // read after the jailbreak: /user is closed until then
     std::vector<int> counts;          // per tile: -1, or the number of items in a folder
     int tab = 0, opened = -1;         // index of the open folder
@@ -58,20 +67,39 @@ int main() {
     art::load("/app0/assets/trophies/"); // before the jailbreak changes what /app0 means
     sfx::start("/app0/assets/sounds/");
     bool root = jailbreak();
-    if (root) sfx::loadSetting();
+    if (root) guard::start(), sfx::loadSetting(), look::load();
+    // The console's own interface font. It is read where the console keeps it, never copied; the font of the
+    // package stays for a console without it and for letters it lacks.
+    ui::fonts.spare = face;
+    auto weight = [&](const char *name) {
+        FT_Face x = NULL;
+        const std::string file = std::string("/preinst/common/font/") + name;
+        return root && access(file.c_str(), F_OK) == 0 && scene->InitFont(&x, file.c_str(), 32) && x ? x : (FT_Face)NULL;
+    };
+    ui::fonts.light = weight("SST-Light.otf"), ui::fonts.roman = weight("SST-Roman.otf"), ui::fonts.medium = weight("SST-Medium.otf");
+    if (ui::fonts.roman) face = ui::fonts.roman;
     std::set<std::string> running, found; // open apps; "found" is the check in progress
     std::map<std::string, int> open;
-    size_t checking = 0;
-    bool scanning = false;
+    std::set<std::string> behind;       // Media titles that go on in the background (Spotify)
+    std::vector<std::string> ask;       // the ones still to be asked about in this check
+    uint64_t askedAt = 0;
+    bool scanning = false, busy = false; // busy: the outline or a button is still moving
     uint64_t checked = 0;
+    struct { int count = 0; double total = 0, most = 0; } took[3]; // ms to draw a picture: without and with a menu, and the focus alone
+    int told = 0;
+    bool lent = false; // Dcord has the screen and the controller
+    std::string dcordLine;
     if (root) lncReady();
     if (root) {
         all = loadGames();
+        discord::add(all);
         folders = loadFolders();
         applyNames(all);
-        sortRecent(all);
+        look::arrange(all);
+        tab = look::now[look::FIRST_TAB];
         for (auto &g : all)
-            if (isApp(g)) apps.insert(g.id);
+            if ((found_at[g.id] = foundPlace(g)) != GAMES) apps.insert(g.id);
+        places = loadPlaces();
     }
     const char *hen = activeHen();
     ui::logo = henLogo(hen);
@@ -87,7 +115,10 @@ int main() {
     static TotalsLoader totalsLoader;
     Totals totals;
     bool totalsReady = false;
-    float dash = 0; // widgets: 0 hidden, 1 in place; focus 11
+    ui::Motion &m = ui::motion; // widgets: focus 11; the hub rises for focus 8, 1, 9 and 10
+    std::string leaving;     // the game that is about to start
+    uint64_t leftAt = 0;     // when it was started
+    float liftSpeed = 0;
     int back = 9;   // where "up" returns from the widgets
     std::map<std::string, Details> cache;
     static DetailsLoader loader;
@@ -100,7 +131,6 @@ int main() {
     ui::Game patchGame = {"", "", "", 0};
     std::string patchVersion, patchError;
     std::string shownId;
-    int fade = 0;
     int scroll = 0;
     Details details;
     int focus = 0, item = -1; // item >= 0: menu is open
@@ -113,21 +143,46 @@ int main() {
     if (root) ensurePin(); // on by default; the daemon does not survive a reboot
     redirect = root && access(FLAG, F_OK) == 0;
     time_t clockSeen = ::time(0), pinAt = 0; // to notice rest mode
-    static uint32_t fb[ui::W * ui::H];
-    static uint32_t base[ui::W * ui::H];
+    // Whole screens change places, they are not copied: 8 MB in the middle of a move would cost a picture.
+    static uint32_t screens[5][ui::W * ui::H];
+    uint32_t *fb = screens[0], *base = screens[1];
+    uint32_t *from = screens[2]; // what is leaving: the last wallpaper, or the whole last screen
+    uint32_t *lit = screens[3];  // the surroundings of the focus, before they go to the screen
+    float turn = 1, turnTime = 0.33f; // 0..1: the wallpaper, from "from" to "base", in so many seconds
+    float melt = 1, meltTime = 0.13f; // 0..1: the screen, from "from" to "fb", when a menu or a page opens
     static Wallpaper wall;
-    std::string loaded; // id of the wallpaper on screen
+    wall.out = screens[4];
+    std::string loaded, soft;   // ids of the wallpaper on the screen, and of the small copy that stands in for it
+    Picture plain;              // that wallpaper with all its light, for the start of the game
+    int view = 0, menuNumber = 0;
+    int stale = 2;              // how many of the two screens do not have the last picture
+    bool again = false;         // only the focus moved, inside a menu
+    std::vector<ui::Area> litAt[2]; // where the focus was drawn, on each of the two
+    uint64_t shownAt = 0;
+    bool armed = false;         // X is down
     ui::compose(base, 0);
     int sel = 0, frame = 0, dirty = 2;
     float pos = 0, speed = 0;
     std::vector<uint32_t *> folderIcons;
+    const auto ease = [](float t) { return (int)(255 * t * t * (3 - 2 * t)); };
+    // the wallpaper as it is now becomes the one that is leaving; what comes is written to "base" after this
+    auto turnFrom = [&](float seconds) {
+        const int t = ease(turn);
+        const uint32_t *a = from;
+        uint32_t *b = base;
+        melt = 1; // that one uses "from" as well
+        if (turn < 1) eachRows(ui::H, [=](int y0, int y1) { for (int i = y0 * ui::W; i < y1 * ui::W; i++) b[i] = ui::mix(a[i], b[i], t); });
+        std::swap(from, base);
+        turn = 0, turnTime = seconds, dirty = 2;
+    };
+    auto placeOf = [&](const std::string &id) { return places.count(id) ? places[id] : found_at[id]; };
     // rebuild the row of tiles, keeping "keep" selected when it is still there
     auto rebuild = [&](const std::string &keep) {
-        for (auto *p : folderIcons) free(p);
+        for (auto *p : folderIcons) ui::forget(p), free(p);
         folderIcons.clear(), games.clear(), counts.clear();
         std::set<std::string> installed;
         for (auto &g : all) installed.insert(g.id);
-        if (opened < 0) // folders come first, on both tabs
+        if (opened < 0) // folders come first, on every tab
             for (int i = 0; i < (int)folders.size(); i++) {
                 int n = 0;
                 for (auto &id : folders[i].ids) n += installed.count(id);
@@ -137,14 +192,14 @@ int main() {
             }
         for (auto &g : all) {
             bool show = opened >= 0 ? folders[opened].ids.count(g.id) != 0
-                                    : (apps.count(g.id) != 0) == (tab == 1) && folderOf(folders, g.id) < 0;
+                                    : placeOf(g.id) == tab && folderOf(folders, g.id) < 0;
             if (show) games.push_back(g), counts.push_back(-1);
         }
         sel = 0;
         for (int i = 0; i < (int)games.size(); i++)
             if (games[i].id == keep) sel = i;
-        pos = sel, speed = 0, loaded = "", shownId = "", fade = 0, dirty = 2;
-        if (games.empty()) ui::compose(base, 0);
+        pos = sel, speed = 0, shownId = "", dirty = 2;
+        if (games.empty()) turnFrom(0.33f), ui::compose(base, 0), loaded = soft = "";
         if (games.empty() && (focus == 1 || focus >= 8)) focus = 0;
         if (!games.empty() && counts[sel] >= 0 && (focus == 9 || focus == 10)) focus = 0;
     };
@@ -153,6 +208,20 @@ int main() {
     auto startPicker = [&](int folder) {
         picking = true, pickFolder = folder, chosen = folders[folder].ids, pickRow = pickTop = 0, dirty = 2;
     };
+    auto removed = [&](const std::string &id, const std::string &keep) { // uninstalled: no trace of it here either
+        for (int i = 0; i < (int)all.size(); i++)
+            if (all[i].id == id) {
+                ui::forget(all[i].icon), free(all[i].icon);
+                all.erase(all.begin() + i);
+                break;
+            }
+        apps.erase(id);
+        for (auto &fd : folders) fd.ids.erase(id);
+        save();
+        rebuild(keep);
+    };
+    bool changed = false; // a choice of Customize: the wallpaper is made again
+    uint64_t lookedAt = 0;
     rebuild("");
     unsigned prev = 0;
     sceSystemServiceHideSplashScreen();
@@ -171,6 +240,17 @@ int main() {
             pinAt = 0;
             if (root) ensurePin(), redirect = access(FLAG, F_OK) == 0, clockSeen = ::time(0), dirty = 2;
         }
+        music::quiet = !leaving.empty() || dcord::shown() || dcord::now().call;
+        if (lent != dcord::shown()) {
+            lent = !lent;
+            if (!lent) prev = ~0u, armed = false, leftAt = 1, dirty = 2; // back from it: the interface comes in again
+        }
+        if (lent) { // it draws and reads the buttons; here only the clock and the PS button's service go on
+            if (wall.state == 0) wall.kept.clear(); // it can use the memory better
+            sceKernelUsleep(33000);
+            continue;
+        }
+        if (dcordLine != discord::line()) dcordLine = discord::line(), dirty = 2;
         OrbisPadData d = {};
         if (scePadReadState(pad, &d) == 0) {
             // left stick works like the d-pad (dominant direction only)
@@ -182,13 +262,24 @@ int main() {
             if ((bool)d.connected != connected) connected = d.connected, dirty = 2;
             unsigned down = d.buttons & ~prev;
             prev = d.buttons;
+            // X acts when it is let go, as on the PS5: while it is down the outline is pressed in. Another button cancels.
+            if (down & ORBIS_PAD_BUTTON_CROSS) armed = true;
+            else if (down) armed = false;
+            const bool letGo = armed && !(d.buttons & ORBIS_PAD_BUTTON_CROSS);
+            down &= ~ORBIS_PAD_BUTTON_CROSS;
+            if (letGo) down |= ORBIS_PAD_BUTTON_CROSS, armed = false;
+            ui::focus.held = armed;
             // holding left/right keeps scrolling until the end of the row
             static uint64_t repeat = 0;
             unsigned arrows = picking || patching || page ? ORBIS_PAD_BUTTON_UP | ORBIS_PAD_BUTTON_DOWN : ORBIS_PAD_BUTTON_LEFT | ORBIS_PAD_BUTTON_RIGHT;
             unsigned held = d.buttons & arrows;
             if (down & held) repeat = sceKernelGetProcessTime() + 350000;
             else if (held && sceKernelGetProcessTime() >= repeat) down |= held, repeat = sceKernelGetProcessTime() + 100000;
+            if (!leaving.empty()) down = 0; // a game is starting
             const unsigned pressed = down;
+            if (down & ORBIS_PAD_BUTTON_CROSS) ui::focus.press();
+            if (down & (ORBIS_PAD_BUTTON_LEFT | ORBIS_PAD_BUTTON_RIGHT)) ui::focus.way(down & ORBIS_PAD_BUTTON_LEFT ? -1 : 1, 0);
+            else if (down) ui::focus.way(0, down & ORBIS_PAD_BUTTON_UP ? -1 : 1);
             auto where = [&] { return std::vector<int>{focus, sel, tab, scroll, pickRow, patchRow, libRow}; };
             const std::vector<int> wasAt = where();
             const int wasItem = item, wasFocus = focus, wasFolder = opened;
@@ -258,12 +349,13 @@ int main() {
             }
             if (item >= 0) { // menu
                 int n = rows.size();
-                if ((down & ORBIS_PAD_BUTTON_UP) && item > 0) item--, dirty = 2;
-                if ((down & ORBIS_PAD_BUTTON_DOWN) && item + 1 < n) item++, dirty = 2;
+                if ((down & ORBIS_PAD_BUTTON_UP) && item > 0) item--, again = true;
+                if ((down & ORBIS_PAD_BUTTON_DOWN) && item + 1 < n) item++, again = true;
                 if (down & ORBIS_PAD_BUTTON_CIRCLE) item = -1, dirty = 2;
                 if (down & ORBIS_PAD_BUTTON_CROSS) {
                     Act pick = rows[item].second;
                     sfx::play(sfx::PROMPT_ENTER); // at once: some actions open the keyboard
+                    const int chosenRow = item;
                     item = -1, dirty = 2;
                     int t = -1, dir = -1; // the tile and folder the menu belongs to
                     for (int i = 0; i < (int)games.size(); i++)
@@ -273,10 +365,38 @@ int main() {
                     else if (pick == OFF) power(POWER_OFF);
                     else if (pick == RESTART) power(POWER_RESTART);
                     else if (pick == PS4_SETTINGS) openSettings(user);
+                    else if (pick == PS4_HOME) {
+                        // Without the flag the service behind the PS button ends, so the console's own menu stays;
+                        // the next start of Orbita brings it back. Nothing is written to /system.
+                        unlink(FLAG);
+                        sceKernelUsleep(300000);
+                        leave();
+                    }
+                    else if (pick == MUSIC) {
+                        sfx::setMusic(!music::wanted);
+                        rows[2].first = music::wanted ? tr("Music: On", "Музыка: вкл") : tr("Music: Off", "Музыка: выкл");
+                        item = chosenRow;
+                    }
+                    else if (pick == LOOK || pick >= LOOK_AT) { // X goes on to the next value, at once, behind the menu
+                        const int k = pick - LOOK_AT;
+                        if (pick == LOOK) {
+                            rows.clear();
+                            for (int i = 0; i < look::COUNT; i++) rows.push_back({look::line(i), (Act)(LOOK_AT + i)});
+                            rows.push_back({tr("Close", "Закрыть"), CANCEL});
+                            item = 0, menuNumber++;
+                        } else {
+                            if (!look::choose(k, 1)) notify(tr("Could not save", "Не удалось сохранить"));
+                            rows[chosenRow].first = look::line(k), item = chosenRow;
+                            changed = true;
+                            if (k == look::ORDER) look::arrange(all), rebuild(games.empty() ? "" : games[sel].id);
+                            status = k == look::BACKGROUND && look::now[k] == look::OWN && look::ownPicture().empty()
+                                         ? tr("Put your picture in /data/orbita, as wallpaper.png or wallpaper.jpg", "Положите картинку в /data/orbita: wallpaper.png или wallpaper.jpg") : "";
+                        }
+                    }
                     else if (pick == SOUND) {
                         sfx::setEnabled(!sfx::enabled);
                         rows[1].first = sfx::enabled ? tr("Sounds: On", "Звуки: вкл") : tr("Sounds: Off", "Звуки: выкл");
-                        item = 1;
+                        item = chosenRow;
                         sfx::play(sfx::PROMPT_ENTER);
                     }
                     else if (pick == REDIRECT) {
@@ -286,7 +406,7 @@ int main() {
                         if (redirect != wanted) notify(result);
                         rows[0].first = redirect ? tr("Pin main menu: On", "Зафиксировать главное меню: вкл")
                                                  : tr("Pin main menu: Off", "Зафиксировать главное меню: выкл");
-                        item = 0;
+                        item = chosenRow;
                     } else if (pick == NEW_FOLDER) {
                         std::string name = cleanName(keyboard(user, tr("Folder name", "Название папки"), present));
                         prev = ~0u; // ignore buttons still held from the keyboard
@@ -309,14 +429,30 @@ int main() {
                     } else if (pick == DELETE_FOLDER && dir >= 0) {
                         rows = {{tr("No, keep it", "Нет, оставить"), CANCEL},
                                 {tr("Yes, delete the folder", "Да, удалить папку"), DELETE_FOLDER_YES}};
-                        item = 0;
+                        item = 0, menuNumber++;
                     } else if (pick == DELETE_FOLDER_YES && dir >= 0) {
                         folders.erase(folders.begin() + dir);
                         save();
                         rebuild("");
                         status = tr("Folder deleted, its contents are back on the home screen",
                                     "Папка удалена, её содержимое вернулось на главный экран");
-                    } else if (t >= 0 && pick == CLOSE_APP) closeApp(target), checked = 0, scanning = false;
+                    } else if (t >= 0 && pick == MOVE_TAB) {
+                        rows.clear();
+                        for (int i = 0; i < TABS; i++)
+                            if (i != placeOf(target)) rows.push_back({std::string(tr("To ", "В раздел ")) + tabName(i), (Act)(TO_TAB + i)});
+                        if (places.count(target)) rows.push_back({tr("Where Orbita put it", "Куда поместила Орбита"), TO_FOUND});
+                        rows.push_back({tr("Cancel", "Отмена"), CANCEL});
+                        item = 0, menuNumber++;
+                    } else if (t >= 0 && pick >= TO_TAB && pick <= TO_FOUND) {
+                        const int to = pick == TO_FOUND ? -1 : pick - TO_TAB;
+                        if (savePlace(target, to)) {
+                            if (to < 0) places.erase(target);
+                            else places[target] = to;
+                            const std::string beside = t + 1 < (int)games.size() ? games[t + 1].id : t ? games[t - 1].id : ""; // stay where we were
+                            status = games[t].name + tr(" is now in ", ": теперь в разделе ") + tabName(placeOf(target));
+                            rebuild(beside);
+                        } else status = tr("Could not save", "Не удалось сохранить");
+                    } else if (t >= 0 && pick == CLOSE_APP) closeApp(target), behind.erase(target), checked = 0, scanning = false;
                     else if (t >= 0 && pick == INFO) details = loadDetails(games[t], user), page = 1, scroll = 0;
                     else if (pick == TAKE_OUT && opened >= 0) folders[opened].ids.erase(target), save(), rebuild("");
                     else if (t >= 0 && pick == RENAME) {
@@ -332,21 +468,10 @@ int main() {
                     } else if (t >= 0 && pick == DELETE) {
                         rows = {{tr("No, keep it", "Нет, оставить"), CANCEL},
                                 {tr("Yes, delete ", "Да, удалить ") + target, DELETE_YES}};
-                        item = 0;
+                        item = 0, menuNumber++;
                     } else if (t >= 0 && pick == DELETE_YES) {
-                        if (uninstall(target)) {
-                            for (int i = 0; i < (int)all.size(); i++)
-                                if (all[i].id == target) {
-                                    free(all[i].icon);
-                                    all.erase(all.begin() + i);
-                                    break;
-                                }
-                            apps.erase(target);
-                            for (auto &fd : folders) fd.ids.erase(target);
-                            save();
-                            rebuild("");
-                            status = tr("Deleted", "Удалено");
-                        } else status = tr("Delete failed", "Не удалось удалить");
+                        if (uninstall(target) == 0) removed(target, ""), status = tr("Deleted", "Удалено");
+                        else status = tr("Delete failed", "Не удалось удалить");
                     }
                 }
                 down = 0;
@@ -355,6 +480,17 @@ int main() {
             bool up = down & ORBIS_PAD_BUTTON_UP, dn = down & ORBIS_PAD_BUTTON_DOWN;
             bool cross = down & ORBIS_PAD_BUTTON_CROSS;
             int was = focus;
+            // L1 and R1 go to the other tab from anywhere on the home screen
+            const int side = opened >= 0 || focus == 11 ? 0 : down & ORBIS_PAD_BUTTON_R1 ? 1 : down & ORBIS_PAD_BUTTON_L1 ? -1 : 0;
+            auto openTab = [&](int to) { // the new row comes in from the side it lies on; the light falls on its first tile
+                const int way = to > tab ? 1 : -1;
+                tab = to, focus = 0, status = "", m.row = 0;
+                rebuild("");
+                if (!games.empty()) pos = -way;
+                ui::focus.way(0, 1);
+                left = right = up = dn = cross = false, down = 0;
+            };
+            if (side && tab + side >= 0 && tab + side < TABS) openTab(tab + side);
             if (focus == 11) { // widgets: only "up" or circle leave; Options is off
                 if (down & ORBIS_PAD_BUTTON_CIRCLE) up = true;
                 if ((down & ORBIS_PAD_BUTTON_CROSS) && totalsReady) page = 3, libRow = libTop = 0, dirty = 2;
@@ -366,19 +502,22 @@ int main() {
                 opened = -1, focus = 0, status = "", rebuild(id);
                 down = 0, left = right = up = dn = cross = false;
             }
-            if (focus >= 2 && focus <= 6) { // top bar
-                if (left && focus > (opened >= 0 ? 4 : 2)) focus--;
-                if (right && focus < 6) focus++;
+            if (focus >= 2 && focus <= 7) { // top bar; a tab opens with X, as on the PS5
+                int at = 0;
+                while (ui::TOP_BAR[at] != focus) at++;
+                if (left && at > (opened >= 0 ? TABS : 0)) at--;
+                if (right && at < 5) at++;
+                focus = ui::TOP_BAR[at];
                 if (dn) focus = 0;
-                if ((focus == 2 || focus == 3) && focus - 2 != tab) {
-                    tab ^= 1;
-                    ui::compose(base, 0);
-                    rebuild("");
+                if (cross && at < TABS) {
+                    if (at != tab) openTab(at);
+                    else focus = 0, ui::focus.way(0, 1);
+                    cross = false;
                 }
             } else if (focus == 0) { // row of tiles
                 if (left && sel > 0) sel--, dirty = 2;
                 if (right && sel + 1 < (int)games.size()) sel++, dirty = 2;
-                if (up) focus = opened >= 0 ? 4 : 2 + tab;
+                if (up) focus = opened >= 0 ? 4 : ui::tabFocus(tab);
                 else if (dn && !games.empty()) focus = 8;
             } else if (focus == 8 || focus == 1) { // Play and "..."
                 if (left) focus = 8;
@@ -409,18 +548,21 @@ int main() {
                 rows = {{redirect ? tr("Pin main menu: On", "Зафиксировать главное меню: вкл")
                           : tr("Pin main menu: Off", "Зафиксировать главное меню: выкл"), REDIRECT},
                         {sfx::enabled ? tr("Sounds: On", "Звуки: вкл") : tr("Sounds: Off", "Звуки: выкл"), SOUND},
+                        {music::wanted ? tr("Music: On", "Музыка: вкл") : tr("Music: Off", "Музыка: выкл"), MUSIC},
+                        {tr("Customize", "Оформление"), LOOK},
                         {tr("PS4 settings", "Настройки PS4"), PS4_SETTINGS},
                         {std::string(tr("Orbita ", "Орбита ")) + APP_VERSION + (updateInfo.empty() ? "" : ": " + updateInfo), CANCEL},
                         {tr("Close", "Закрыть"), CANCEL}},
-                item = 0, powerMenu = true, dirty = 2;
+                item = 0, menuNumber++, powerMenu = true, dirty = 2;
             else if (cross && focus == 6)
                 rows = {{tr("Rest mode", "Режим покоя"), REST}, {tr("Turn off", "Выключить"), OFF},
-                        {tr("Restart", "Перезагрузить"), RESTART}, {tr("Cancel", "Отмена"), CANCEL}},
-                item = 3, powerMenu = true, dirty = 2;
+                        {tr("Restart", "Перезагрузить"), RESTART}, {tr("Go to the PS4 home menu", "Выйти в меню PS4"), PS4_HOME},
+                        {tr("Cancel", "Отмена"), CANCEL}},
+                item = 4, menuNumber++, powerMenu = true, dirty = 2;
             else if (cross && (focus == 9 || focus == 10) && !games.empty() && counts[sel] < 0)
                 details = loadDetails(games[sel], user), page = focus == 9 ? 1 : 2, scroll = 0, dirty = 2;
             else if ((down & ORBIS_PAD_BUTTON_OPTIONS) || (cross && focus == 1 && !games.empty())) {
-                rows.clear(), item = 0, dirty = 2, powerMenu = false;
+                rows.clear(), item = 0, menuNumber++, dirty = 2, powerMenu = false;
                 menuAtDots = cross && focus == 1;
                 target = games.empty() ? "" : games[sel].id;
                 auto add = [&](const char *label, Act a) { rows.push_back({label, a}); };
@@ -434,37 +576,29 @@ int main() {
                     add(tr("Delete folder", "Удалить папку"), DELETE_FOLDER);
                 } else {
                     if (!target.empty()) {
-                        if (sceLncUtilGetAppId(target.c_str()) > 0 || systemApps().count(target))
+                        if (running.count(target) && target != DCORD_ID) // known already: asking the console now held up the menu
                             add(tr("Close app", "Закрыть приложение"), CLOSE_APP); // only while it is open
                         add(tr("Information", "Сведения"), INFO);
                         add(tr("Rename", "Переименовать"), RENAME);
                     }
                     if (opened >= 0 && !target.empty()) add(tr("Remove from folder", "Убрать из папки"), TAKE_OUT);
+                    if (opened < 0 && !target.empty()) add(tr("Move to another tab", "Переместить в другой раздел"), MOVE_TAB);
                     if (opened < 0) add(tr("Create folder", "Создать папку"), NEW_FOLDER);
-                    if (!target.empty()) add(tr("Delete", "Удалить"), DELETE);
+                    if (!target.empty() && target != DCORD_ID) add(tr("Delete", "Удалить"), DELETE);
                 }
                 add(tr("Cancel", "Отмена"), CANCEL);
             } else if (cross && (focus == 0 || focus == 8) && !games.empty() && counts[sel] >= 0) { // open a folder
-                opened = atoi(games[sel].id.c_str() + 2), focus = 0, status = "";
-                ui::compose(base, 0);
+                opened = atoi(games[sel].id.c_str() + 2), focus = 0, status = "", m.row = 0;
                 rebuild("");
             } else if (cross && (focus == 0 || focus == 8) && !games.empty()) {
                 std::string id = games[sel].id, other_game; // only one game can be open at a time
                 if (!apps.count(id))
                     for (auto &g : all)
                         if (g.id != id && !apps.count(g.id) && running.count(g.id)) other_game = g.name;
-                int r = other_game.empty() ? launch(id.c_str()) : 0;
                 if (!other_game.empty())
                     status = tr("First close ", "Сначала закройте ") + other_game +
                              tr(" (Options > Close app)", " (Options > Закрыть приложение)");
-                else if (r < 0 && (unsigned)r != 0x8094000c)
-                    notify(tr("Launch error", "Ошибка запуска"), r),
-                        status = tr("Could not start: see the pop-up code", "Не удалось запустить: код во всплывающем окне");
-                else { // move it to the front
-                    remember(id);
-                    sortRecent(all);
-                    rebuild(id), checked = 0, status = "";
-                }
+                else leaving = id, m.away = m.bare = m.dark = 0, leftAt = 0; // it starts when the interface has gone
                 dirty = 2;
             }
             const int screen = picking || patching ? 1 : page == 4 ? 2 : page ? 1 : 0;
@@ -479,32 +613,108 @@ int main() {
             else if (ok && (picking || patching || focus == 4 || ((focus == 0 || focus == 8) && !games.empty()))) sfx::play(sfx::ENTER);
             else if (where() != wasAt) sfx::play(sfx::NAV);
         }
-        if (pos != sel || speed != 0) {
-            const float w = 18; // stiffness of a critically damped spring
-            for (float left = dt > 0 ? dt : 0.016f; left > 0; left -= 0.004f) {
-                float h = left < 0.004f ? left : 0.004f;
-                speed += (w * w * (sel - pos) - 2 * w * speed) * h;
-                pos += speed * h;
-            }
-            if (fabsf(sel - pos) < 0.006f && fabsf(speed) < 0.1f) pos = sel, speed = 0;
-            dirty = 2, moved = time;
+        // A game starts: the interface goes in 0.17 s, then its picture comes to its full light, then the game. Dcord
+        // draws its own screen, so there the light goes out instead. If we are still here two seconds later, back in.
+        if (!leaving.empty()) {
+            dirty = 2;
+            float &light = m.bare > 0 || (plain && m.dark <= 0 && leaving != DCORD_ID) ? m.bare : m.dark;
+            if (!leftAt) {
+                if (m.away < 1) m.away = fminf(1, m.away + dt / 0.17f);
+                else if (light < 1) light = fminf(1, light + dt / 0.25f);
+                else {
+                    leftAt = time;
+                    if (leaving == DCORD_ID) discord::show(scene->video, pad, user);
+                    const int r = leaving == DCORD_ID ? 0 : launch(leaving.c_str());
+                    if (r < 0 && (unsigned)r != 0x8094000c) {
+                        notify(tr("Launch error", "Ошибка запуска"), r);
+                        status = tr("Could not start: see the pop-up code", "Не удалось запустить: код во всплывающем окне");
+                    } else { // move it to the front
+                        remember(leaving);
+                        look::arrange(all);
+                        rebuild(leaving), checked = 0, status = "";
+                    }
+                }
+            } else if (time - leftAt > 2000000) {
+                if (light > 0) light = fmaxf(0, light - dt / 0.25f);
+                else if ((m.away -= dt / 0.17f) <= 0) m.away = 0, leaving = "";
+            } else dirty = 0; // nothing moves meanwhile
         }
+        // Springs, critically damped, as stiff as the PS5's: 51 for the row, 32 for what moves up and down.
+        auto spring = [&](float &at, float &v, float to, float w, float still) {
+            if (at == to && v == 0) return false;
+            const float t = dt > 0 ? dt : 0.016f, d = at - to, c = v + w * d, gone = expf(-w * t);
+            at = to + (d + c * t) * gone, v = (v - w * c * t) * gone;
+            if (fabsf(to - at) < still && fabsf(v) < still * 20) at = to, v = 0;
+            return true;
+        };
+        if (spring(pos, speed, sel, 51, 0.003f)) dirty = 2, moved = time;
         bool resting = pos == sel && time - moved > 180000; // heavy work waits until scrolling stops
-        if (wall.state == 2) {
-            if (!games.empty() && wall.id == games[sel].id) memcpy(base, wall.out, sizeof(base)), loaded = wall.id, dirty = 2;
+        if (changed && wall.state != 1) changed = false, wall.state = 0, loaded = soft = "", wall.kept.erase("own"), wall.small.erase("own");
+        if (root && resting && !busy && !page && !picking && !patching && item < 0 && leaving.empty() && time - lookedAt > 3000000) {
+            lookedAt = time;
+            char line[32];
+            std::vector<std::string> asked;
+            FILE *f = fopen(REMOVE, "r");
+            while (f && fgets(line, sizeof(line), f)) line[strcspn(line, "\r\n")] = 0, asked.push_back(line);
+            if (f) fclose(f), unlink(REMOVE);
+            for (auto &id : asked) {
+                if (!removable.count(id)) continue;
+                const int r = uninstall(id);
+                if (r == 0) removed(id, games.empty() ? "" : games[sel].id);
+                if (FILE *out = fopen(REMOVE "d.txt", "a")) fprintf(out, "%s 0x%x\n", id.c_str(), (unsigned)r), fclose(out);
+            }
+        }
+        if (wall.state == 2 && melt >= 1 && leaving.empty()) {
+            const bool full = wall.job == Wallpaper::FULL;
+            if (!games.empty() && wall.id == look::picture(games[sel]) && loaded != wall.id) { // one picture melts into the other
+                turnFrom(full && soft == wall.id ? 0.2f : 0.33f);
+                std::swap(base, wall.out), soft = wall.id;
+                if (full) loaded = wall.id, plain = wall.plain, wall.plain.reset();
+            }
             wall.state = 0;
         }
-        if (wall.state == 0 && resting && !games.empty() && loaded != games[sel].id) wall.request(games[sel]);
-        if (root && resting && !scanning && time - checked > 1500000) { // which apps are open?
-            open = systemApps(), found.clear(), checking = 0, scanning = true;
+        if (wall.state == 0 && !games.empty() && leaving.empty()) {
+            const std::string id = look::picture(games[sel]), where = look::folder(games[sel]);
+            const auto small = wall.small.find(id);
+            if (loaded != id) { // the picture itself if it is there; else the small copy at once, and the picture when the row rests
+                if (wall.kept.count(id)) wall.request(id, where, Wallpaper::FULL);
+                else if (soft != id && small != wall.small.end() && !small->second.empty()) wall.request(id, where, Wallpaper::SOFT);
+                else if (resting) wall.request(id, where, Wallpaper::FULL);
+            } else if (resting && look::now[look::BACKGROUND] == look::PICTURES) {
+                // Then the ones on both sides, for the next move. Folders, and titles without a picture, have none.
+                std::set<std::string> near;
+                const ui::Game *next = 0;
+                for (int i = sel - 1; i <= sel + 1; i++) {
+                    if (i < 0 || i >= (int)games.size()) continue;
+                    near.insert(games[i].id);
+                    const auto s = wall.small.find(games[i].id);
+                    if (counts[i] < 0 && !wall.kept.count(games[i].id) && (s == wall.small.end() || !s->second.empty())) next = &games[i];
+                }
+                for (auto k = wall.kept.begin(); k != wall.kept.end();) k = near.count(k->first) ? std::next(k) : wall.kept.erase(k);
+                if (next) wall.request(next->id, next->meta, Wallpaper::BESIDE);
+                else if (item < 0 && time - moved > 1000000) // nothing to do: the small copies of the others
+                    for (auto &other : games)
+                        if (!wall.small.count(other.id) && counts[&other - &games[0]] < 0) { wall.request(other.id, other.meta, Wallpaper::AHEAD); break; }
+            }
+        }
+        if (root && resting && !busy && !scanning && time - checked > 1500000) { // which apps are open?
+            open = systemApps(), ask.clear(), scanning = true;
+            // The console names the game and the app it has open. Only a Media title can go on behind them, and asking
+            // about one costs: every "no" is a line of its serial log, 12 ms, and we wait for it. So, seldom.
+            if (!askedAt || time - askedAt > 15000000) {
+                askedAt = time, behind.clear();
+                for (auto &g : all)
+                    if (found_at[g.id] == MEDIA && g.id != DCORD_ID && !open.count(g.id)) ask.push_back(g.id);
+            }
+        }
+        if (scanning && resting && !busy && !ask.empty()) { // one per picture
+            if (sceLncUtilGetAppId(ask.back().c_str()) > 0) behind.insert(ask.back());
+            ask.pop_back();
+        }
+        if (scanning && resting && ask.empty()) {
+            scanning = false, checked = time, found = behind;
             for (auto &s : open) found.insert(s.first);
-        }
-        if (scanning && resting && checking < all.size()) { // one title per frame, so nothing stalls
-            if (sceLncUtilGetAppId(all[checking].id.c_str()) > 0) found.insert(all[checking].id);
-            checking++;
-        }
-        if (scanning && resting && checking >= all.size()) {
-            scanning = false, checked = time;
+            if (dcord::now().started && !dcord::now().failed) found.insert(DCORD_ID);
             if (found != running) {
                 std::string started;
                 for (auto &id : found)
@@ -514,7 +724,7 @@ int main() {
                     }
                 if (!started.empty() && item < 0 && !picking && !patching) {
                     std::string keep = games.empty() ? "" : games[sel].id;
-                    sortRecent(all);
+                    look::arrange(all);
                     rebuild(started);
                     if (games.empty() || games[sel].id != started) rebuild(keep);
                 }
@@ -522,15 +732,9 @@ int main() {
                 cache.clear(), shownId = ""; // trophies may have changed
             }
         }
-        if (!games.empty()) { // hide the lower block while scrolling, then fade it in
-            const std::string &id = games[sel].id;
-            if (id != shownId || pos != sel) {
-                if (fade) dirty = 2;
-                fade = 0, shownId = id;
-            } else if (fade < 255) {
-                fade = fade + 24 > 255 ? 255 : fade + 24, dirty = 2;
-            }
-        }
+        m.born += dt, m.row += dt, m.since += dt;
+        if (!games.empty() && games[sel].id != shownId) shownId = games[sel].id, m.since = 0; // its name and its hub come in again
+        if (m.born < 1.2f || m.row < 0.15f || m.since < 0.55f) dirty = 2;
         if (root && UPDATE_REPO[0] && update.state == 0 && time >= updateAt) {
             updateAt = time + 6ull * 3600 * 1000000;
             update.start();
@@ -550,41 +754,117 @@ int main() {
             update.state = 0, dirty = 2;
         }
         if (totalsLoader.state == 2) totals = totalsLoader.out, totalsReady = true, totalsLoader.state = 0, dirty = 2;
-        if (dash != (focus == 11)) { // 0.3 s up or down
-            dash += (focus == 11 ? dt : -dt) / 0.3f;
-            dash = dash > 1 ? 1 : dash < 0 ? 0 : dash;
+        if (m.dash != (focus == 11)) { // 0.3 s up or down
+            m.dash += (focus == 11 ? dt : -dt) / 0.3f;
+            m.dash = m.dash > 1 ? 1 : m.dash < 0 ? 0 : m.dash;
             dirty = 2;
         }
+        if (spring(m.lift, liftSpeed, focus == 1 || focus >= 8, 32, 0.002f)) dirty = 2;
+        if (turn < 1) turn = fminf(1, turn + dt / turnTime), dirty = 2;
+        if (ui::warm(dt)) dirty = 2;
+        // A menu or a page opens or closes: the screen as it was melts into the new one.
+        const int now = item >= 0 ? 1000 + menuNumber : picking ? 1 : patching ? 2 : page ? 10 + page : 0;
+        if (now != view) {
+            const int t = ease(melt);
+            if (melt < 1) eachRows(ui::H, [=](int y0, int y1) { for (int i = y0 * ui::W; i < y1 * ui::W; i++) fb[i] = ui::mix(from[i], fb[i], t); });
+            std::swap(from, fb);
+            meltTime = now >= 1000 || view >= 1000 ? 0.13f : 0.2f;
+            view = now, melt = 0, turn = 1, dirty = 2;
+        }
+        if (melt < 1) melt = fminf(1, melt + dt / meltTime), stale = 2;
+        const int pace = ui::focus.step(dt);
+        busy = pace == ui::Focus::FAST || melt < 1;
         if (loader.state == 2) {
             cache[loader.game.id] = loader.out, loader.state = 0, dirty = 2;
         }
         if (loader.state == 0 && resting && !games.empty() && counts[sel] < 0 && !cache.count(games[sel].id))
             loader.request(games[sel], user);
-        if (!dirty) { sceKernelUsleep(16000); continue; }
-        dirty--;
+        if (dcord::shown()) continue; // it has the screen from this moment: a picture of ours would wait for its turn for ever
+        if (!dirty && !again && !stale && (pace == ui::Focus::STILL || (pace == ui::Focus::SLOW && time - shownAt < 30000))) {
+            if (took[0].count + took[1].count >= told + 300) { // at rest, for whoever wants to know how smooth it is
+                told = took[0].count + took[1].count;
+                if (FILE *f = root ? fopen("/data/orbita-frames.txt", "w") : 0) {
+                    const char *what[3] = {"without", "with a menu", "only the focus"};
+                    for (int k = 0; k < 3; k++)
+                        fprintf(f, "%s: %d pictures, %.1f ms each, at most %.1f\n", what[k], took[k].count, took[k].total / (took[k].count ? took[k].count : 1), took[k].most);
+                    fclose(f);
+                }
+            }
+            // A letter is read from the disc when it is first drawn: the first menu took 192 ms on the console. So they are
+            // drawn ahead, one at a time, while nothing moves.
+            const std::pair<FT_Face, int> kinds[] = {{face, 28}, {ui::light(face), 30}, {ui::light(face), 60}, {face, 24}, {face, 26}, {ui::medium(face), 28}, {ui::medium(face), 26}};
+            enum { FIRST = '!', LETTERS = '~' - FIRST + 1 };
+            static int ahead = 0;
+            if (ahead < LETTERS * 7) ui::glyph(kinds[ahead / LETTERS].first, kinds[ahead / LETTERS].second, FIRST + ahead % LETTERS), ahead++;
+            sceKernelUsleep(pace == ui::Focus::STILL ? 16000 : 8000);
+            continue;
+        }
+        const uint64_t began = shownAt = sceKernelGetProcessTime();
+        const bool whole = dirty || stale;
+        std::vector<std::string> labels;
+        if (item >= 0)
+            for (auto &row : rows) labels.push_back(row.first);
+        int below = ui::PLAY + ui::PLAY_H - (24 + 64 * (int)rows.size()); // beside "..." or beside the tile (Options)
+        if (below < 20) below = 20;
+        const int menuX = powerMenu ? 1300 : menuAtDots ? 620 : ui::NEXT, menuY = powerMenu ? 140 : menuAtDots ? below : ui::ROW;
+        if (!dirty && again && item >= 0) ui::panel(0, face, labels, item, menuX, menuY, menuNumber), ui::focus.take();
+        again = false;
+        if (dirty) {
+        dirty = 0, stale = 2;
         std::string card1, card2;
         int percent = -1;
         if (!games.empty() && cache.count(games[sel].id)) cardText(cache[games[sel].id], card1, card2, percent);
+        if (!games.empty() && games[sel].id == DCORD_ID) card1 = dcordLine;
         if (picking)
-            drawPicker(fb, face, base, folders[pickFolder].name, all, apps, folders, pickFolder, chosen, pickRow, pickTop);
+            drawPicker(fb, face, base, folders[pickFolder].name, all, placeOf, folders, pickFolder, chosen, pickRow, pickTop);
         else if (patching) drawPatches(fb, face, base, patchGame, patchVersion, patches, patchRow, patchError);
         else if (page == 3) drawLibrary(fb, face, base, totals, all, libRow, libTop);
         else if (page == 4) drawDetails(fb, face, base, libGame, libDetails, scroll, 2);
         else if (page) drawDetails(fb, face, base, games[sel], details, scroll, page);
         else {
-            ui::draw(fb, face, games, counts, opened >= 0 ? folders[opened].name : "", sel, pos, base, status, focus, tab,
-                     running, hen, fade, card1, card2, percent, dash);
-            if (dash > 0) drawDash(fb, face, totals, totalsReady, connected, dash);
+            static const std::vector<std::string> tabs = {tabName(GAMES), tabName(MEDIA), tabName(HOMEBREW)};
+            const ui::Paper behind = m.bare > 0 ? ui::Paper{base, plain.get(), ease(m.bare)} : ui::Paper{from, base, ease(turn)};
+            ui::draw(fb, face, games, counts, opened >= 0 ? folders[opened].name : "", sel, pos, behind, status, focus, tabs, tab,
+                     running, hen, card1, card2, percent);
+            if (m.dash > 0) drawDash(fb, face, totals, totalsReady, connected, m.dash);
         }
-        if (item >= 0) {
-            std::vector<std::string> labels;
-            for (auto &row : rows) labels.push_back(row.first);
-            int below = 880 - (80 + 70 * (int)rows.size()); // beside "..." or beside the tile (Options)
-            if (below < 20) below = 20;
-            ui::panel(fb, face, labels, item, powerMenu ? 1300 : 500, powerMenu ? 130 : menuAtDots ? below : 160);
+        if (item >= 0) { // what is behind a menu steps back
+            eachRows(ui::H, [=](int y0, int y1) { for (int i = y0 * ui::W; i < y1 * ui::W; i++) fb[i] = ui::mix(fb[i], 0x04060c, 135); });
+            ui::panel(fb, face, labels, item, menuX, menuY, menuNumber);
         }
-        uint32_t *screen = (uint32_t *)scene->frameBuffers[scene->activeFrameBufferIdx];
-        for (int i = 0; i < ui::W * ui::H; i++) screen[i] = fb[i] | 0x80000000;
+        ui::focus.take();
+        }
+        // The last picture goes to the screen. When only the focus lives, just what is around it does.
+        const int index = scene->activeFrameBufferIdx, t = ease(melt);
+        uint32_t *screen = (uint32_t *)scene->frameBuffers[index];
+        std::vector<ui::Area> around = ui::focus.areas(), areas = around;
+        if (stale) {
+            eachRows(ui::H, [=](int y0, int y1) {
+                if (t >= 255) for (int i = y0 * ui::W; i < y1 * ui::W; i++) screen[i] = fb[i] | 0x80000000;
+                else for (int i = y0 * ui::W; i < y1 * ui::W; i++) screen[i] = ui::mix(from[i], fb[i], t) | 0x80000000;
+            });
+            stale--;
+        } else areas.insert(areas.end(), litAt[index].begin(), litAt[index].end());
+        litAt[index] = around;
+        ui::focus.prepare();
+        for (const ui::Area &r : areas) {
+            auto part = [=](int y0, int y1) {
+                for (int y = r.y0 + y0; y < r.y0 + y1; y++) {
+                    const uint32_t *a = from + y * ui::W, *b = fb + y * ui::W;
+                    uint32_t *c = lit + y * ui::W;
+                    if (t >= 255) memcpy(c + r.x0, b + r.x0, (r.x1 - r.x0) * 4);
+                    else for (int x = r.x0; x < r.x1; x++) c[x] = ui::mix(a[x], b[x], t);
+                }
+                ui::focus.rows(lit, {r.x0, r.y0 + y0, r.x1, r.y0 + y1});
+                for (int y = r.y0 + y0; y < r.y0 + y1; y++)
+                    for (int x = r.x0; x < r.x1; x++) screen[y * ui::W + x] = lit[y * ui::W + x] | 0x80000000;
+            };
+            if ((r.x1 - r.x0) * (r.y1 - r.y0) > 100000) eachRows(r.y1 - r.y0, part);
+            else part(0, r.y1 - r.y0);
+        }
+        const double cost = (sceKernelGetProcessTime() - began) / 1000.0;
+        auto &mine = took[whole ? item >= 0 : 2];
+        mine.count++, mine.total += cost, mine.most = cost > mine.most ? cost : mine.most;
         scene->SubmitFlip(frame);
         scene->FrameWait(frame);
         scene->FrameBufferSwap();

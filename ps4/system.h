@@ -33,19 +33,35 @@ static void *sym(const char *module, const char *name) {
     if (h > 0) sceKernelDlsym(h, name, &f);
     return f;
 }
-static bool goldhen() { // GoldHEN SDK: syscall 500, command 2
-    uint64_t backup[16] = {0};
+static uint64_t jail[16]; // what the process was before: its rights, its prison and its folders
+static bool jailed = true;
+static bool goldhen(long command) { // GoldHEN SDK: syscall 500; 2 leaves the sandbox, 3 goes back into it
     long r;
     unsigned char failed;
-    asm volatile("syscall; setc %1" : "=a"(r), "=q"(failed) : "a"(500L), "D"(2L), "S"(backup)
+    asm volatile("syscall; setc %1" : "=a"(r), "=q"(failed) : "a"(500L), "D"(command), "S"(jail)
                  : "rcx", "rdx", "r8", "r9", "r10", "r11", "memory");
     return !failed && r == 0;
 }
+// Before the process ends: the kernel gives back the prison and the folders it finds in it, and those outside
+// the sandbox were never counted for this process. Apollo Save Tool does the same right before its exit.
+static void rejail() {
+    if (!jailed) jailed = true, goldhen(3);
+}
 static bool jailbreak() {
-    if (goldhen() && access("/user/app", F_OK) == 0) return true;
+    if (goldhen(2)) {
+        jailed = false;
+        if (access("/user/app", F_OK) == 0) return true;
+    }
     // fallback: jb.prx from the original Itemzflow
     int (*jb)() = (int (*)())sym("/app0/Media/jb.prx", "jailbreak_me");
     return jb && jb() == 0;
+}
+// Ends this program the way the console wants it. The call only asks and comes back at once; from then on the
+// console takes the screen and the memory away, so nothing may be drawn or read any more (a crash, 26.12.2026).
+static void leave() {
+    rejail();
+    sceSystemServiceLoadExec("exit", 0);
+    for (;;) sceKernelUsleep(1000000);
 }
 static void lncReady() {
     static bool ready = false;

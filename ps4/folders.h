@@ -66,9 +66,9 @@ static uint32_t *folderIcon(const Folder &d, const std::vector<ui::Game> &all) {
                 if (y >= 75 || x < 100) out[y * 220 + x] = y < 88 ? 0x8fb4ff : 0xd5e3ff;
     return out;
 }
-// full-screen list with check boxes
-static void drawPicker(uint32_t *fb, FT_Face f, const uint32_t *base, const std::string &title, const std::vector<ui::Game> &all,
-                       const std::set<std::string> &apps, const std::vector<Folder> &folders, int current,
+// full-screen list with check boxes; place(id) is the tab of a title
+template <class F> static void drawPicker(uint32_t *fb, FT_Face f, const uint32_t *base, const std::string &title, const std::vector<ui::Game> &all,
+                       const F &place, const std::vector<Folder> &folders, int current,
                        const std::set<std::string> &chosen, int row, int top) {
     using namespace ui;
     memcpy(fb, base, W * H * 4);
@@ -79,7 +79,7 @@ static void drawPicker(uint32_t *fb, FT_Face f, const uint32_t *base, const std:
     for (int i = top; i < (int)all.size() && i < top + 8; i++) {
         const Game &g = all[i];
         int y = 196 + (i - top) * 95;
-        if (i == row) rrect(fb, 112, y, 1696, 89, 20, 0xffffff, 60);
+        if (i == row) focus.aim(LIST + 1, i, 112, y, 1696, 89, 4, Focus::LIT, 0);
         bool on = chosen.count(g.id);
         rrect(fb, 140, y + 24, 40, 40, 10, 0xffffff, on ? 255 : 70);
         if (on)
@@ -87,7 +87,7 @@ static void drawPicker(uint32_t *fb, FT_Face f, const uint32_t *base, const std:
                 rrect(fb, 148 + k, y + 24 + (k < 8 ? 18 + k : 26 - (k - 8)), 5, 5, 2, 0x10131c, 255);
         rrect(fb, 210, y + 8, 72, 72, 14, 0x46557a, 255, g.icon);
         text(fb, f, 32, 310, y + 55, clip(g.name, 48), 0xffffff, 255);
-        text(fb, f, 24, 1280, y + 54, apps.count(g.id) ? tr("App", "Приложение") : tr("Game", "Игра"), 0xffffff, 150);
+        text(fb, f, 24, 1280, y + 54, tabName(place(g.id)), 0xffffff, 150);
         int other = folderOf(folders, g.id);
         if (other >= 0 && other != current) text(fb, f, 24, 1480, y + 54, clip(folders[other].name, 20), 0x8fb4ff, 220);
     }

@@ -31,7 +31,7 @@ static bool goldhenActive() {
     long r = hen200(6, 0, failed);
     if (!failed && r == 1) return true;
     r = hen200(2, "ORBITA", failed); // older versions: the print command
-    return (!failed && r == 0) || goldhen();
+    return (!failed && r == 0) || !jailed; // it let us out of the sandbox
 }
 // nexHEN first: started on top of GoldHEN it leaves GoldHEN's system calls in place
 static const char *activeHen() { return nexhenActive() ? "nexHEN" : goldhenActive() ? "GoldHEN" : "HEN"; }

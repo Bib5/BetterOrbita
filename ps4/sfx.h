@@ -7,7 +7,10 @@
 #include <unistd.h>
 #include <string>
 #include <vector>
+#include "music.h"
 #define MUTE "/user/data/ifps5_mute"
+#define MUSIC_OFF "/user/data/ifps5_music_off"
+#define MUSIC_OWN "/data/orbita/music.wav"
 
 // declared here; the functions come from libSceAudioOut
 extern "C" int32_t sceAudioOutInit(void);
@@ -37,6 +40,7 @@ static void play(Sound s) {
 }
 static void *mixer(void *) {
     static int16_t out[FRAMES * 2];
+    static music::Player player;
     int port = -1;
     for (;;) {
         if (port < 0) {
@@ -55,12 +59,14 @@ static void *mixer(void *) {
             if (v.pos >= d.size() || !enabled) v.sound = NONE;
         }
         pthread_mutex_unlock(&lock);
+        player.add(mix, FRAMES);
         for (int i = 0; i < FRAMES * 2; i++) out[i] = mix[i] > 32767 ? 32767 : mix[i] < -32768 ? -32768 : mix[i];
         if (sceAudioOutOutput(port, out) < 0) sceAudioOutClose(port), port = -1; // reopen, e.g. after rest mode
     }
     return 0;
 }
-static void start(const std::string &dir) { // call before the jailbreak, while /app0 is reachable
+static void start(const std::string &dir) { music::wanted = false; // until the setting is read
+    // call before the jailbreak, while /app0 is reachable
     const char *name[COUNT] = {"nav", "enter", "back", "prompt", "prompt_enter", "prompt_back", "widgets_on", "widgets_off"};
     for (int i = 0; i < COUNT; i++) {
         FILE *f = fopen((dir + name[i] + ".pcm").c_str(), "rb");
@@ -74,7 +80,19 @@ static void start(const std::string &dir) { // call before the jailbreak, while 
     pthread_t t;
     if (!pthread_create(&t, 0, mixer, 0)) pthread_detach(t);
 }
-static void loadSetting() { enabled = access(MUTE, F_OK) != 0; } // after the jailbreak
+static void loadSetting() { // after the jailbreak
+    enabled = access(MUTE, F_OK) != 0, music::wanted = access(MUSIC_OFF, F_OK) != 0;
+    pthread_t t; // a file of the user's own may be large
+    if (!pthread_create(&t, 0, [](void *) -> void * { return music::loadOwn(MUSIC_OWN), (void *)0; }, 0)) pthread_detach(t);
+}
+static void setMusic(bool on) {
+    music::wanted = on;
+    if (on) unlink(MUSIC_OFF);
+    else {
+        int f = open(MUSIC_OFF, O_WRONLY | O_CREAT, 0777);
+        if (f >= 0) close(f);
+    }
+}
 static void setEnabled(bool on) {
     enabled = on;
     if (on) unlink(MUTE);

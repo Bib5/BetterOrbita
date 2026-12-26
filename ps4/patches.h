@@ -117,7 +117,7 @@ static void drawPatches(uint32_t *fb, FT_Face f, const uint32_t *base, const ui:
         const Patch &x = list[i];
         bool sel = i == row;
         int h = sel ? 170 : 92;
-        if (sel) rrect(fb, 310, y, 1300, h - 6, 14, 0xffffff, 50);
+        if (sel) rrect(fb, 310, y, 1300, h - 6, 4, 0xffffff, 22), focus.aim(LIST + 2, i, 310, y, 1300, h - 6, 4, Focus::LIT, 0);
         rrect(fb, 330, y + 14, 60, 60, 12, 0x46557a, 255, g.icon);
         text(fb, f, 32, 420, y + 52, clip(x.name, 62), 0xffffff, 255);
         if (sel) {
