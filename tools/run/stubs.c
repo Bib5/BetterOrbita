@@ -4,7 +4,7 @@
 NOTHING(sceCommonDialogInitialize) NOTHING(sceSysmoduleLoadModule) NOTHING(sceSysmoduleLoadModuleInternal) NOTHING(sceLncUtilInitialize) NOTHING(sceLncUtilKillApp)
 FAILS(sceLncUtilGetAppTitleId) FAILS(sceSystemServiceGetAppIdOfBigApp) FAILS(sceSystemServiceGetAppIdOfMiniApp) FAILS(sceSystemServiceKillApp)
 FAILS(sceImeDialogInit) FAILS(sceImeDialogTerm) FAILS(sceImeDialogGetStatus) FAILS(sceImeDialogGetResult) NOTHING(sceKernelDebugOutText) NOTHING(sceKernelSendNotificationRequest)
-FAILS(sceRtcGetCurrentClockLocalTime) FAILS(sceSslInit) FAILS(sceNetPoolCreate) FAILS(sceHttpInit) FAILS(sceHttpsLoadCert) FAILS(sceHttpSetSendTimeOut) FAILS(sceHttpSetRecvTimeOut)
+FAILS(sceSslInit) FAILS(sceNetPoolCreate) FAILS(sceHttpInit) FAILS(sceHttpsLoadCert) FAILS(sceHttpSetSendTimeOut) FAILS(sceHttpSetRecvTimeOut)
 FAILS(sceHttpSetResolveTimeOut) FAILS(sceHttpSetConnectTimeOut) FAILS(sceHttpSendRequest) FAILS(sceHttpReadData) FAILS(sceHttpGetStatusCode) FAILS(sceHttpDeleteTemplate)
 FAILS(sceHttpDeleteRequest) FAILS(sceHttpDeleteConnection) FAILS(sceHttpCreateTemplate) FAILS(sceHttpCreateRequestWithURL) FAILS(sceHttpCreateConnectionWithURL) FAILS(sceHttpGetLastErrno) FAILS(sceHttpsGetSslError)
 FAILS(sceUserServiceGetForegroundUser)

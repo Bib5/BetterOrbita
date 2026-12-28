@@ -367,7 +367,7 @@ int main() {
                     else if (pick == PS4_SETTINGS) openSettings(user);
                     else if (pick == PS4_HOME) {
                         // Without the flag the service behind the PS button ends, so the console's own menu stays;
-                        // the next start of Orbita brings it back. Nothing is written to /system.
+                        // the next start of BetterOrbita brings it back. Nothing is written to /system.
                         unlink(FLAG);
                         sceKernelUsleep(300000);
                         leave();
@@ -440,7 +440,7 @@ int main() {
                         rows.clear();
                         for (int i = 0; i < TABS; i++)
                             if (i != placeOf(target)) rows.push_back({std::string(tr("To ", "В раздел ")) + tabName(i), (Act)(TO_TAB + i)});
-                        if (places.count(target)) rows.push_back({tr("Where Orbita put it", "Куда поместила Орбита"), TO_FOUND});
+                        if (places.count(target)) rows.push_back({tr("Where BetterOrbita put it", "Куда поместила BetterOrbita"), TO_FOUND});
                         rows.push_back({tr("Cancel", "Отмена"), CANCEL});
                         item = 0, menuNumber++;
                     } else if (t >= 0 && pick >= TO_TAB && pick <= TO_FOUND) {
@@ -551,7 +551,8 @@ int main() {
                         {music::wanted ? tr("Music: On", "Музыка: вкл") : tr("Music: Off", "Музыка: выкл"), MUSIC},
                         {tr("Customize", "Оформление"), LOOK},
                         {tr("PS4 settings", "Настройки PS4"), PS4_SETTINGS},
-                        {std::string(tr("Orbita ", "Орбита ")) + APP_VERSION + (updateInfo.empty() ? "" : ": " + updateInfo), CANCEL},
+                        {std::string("BetterOrbita ") + APP_VERSION + (updateInfo.empty() ? "" : ": " + updateInfo), CANCEL},
+                        {tr("Based on Orbita by kiabi-design", "На основе Orbita от kiabi-design"), CANCEL},
                         {tr("Close", "Закрыть"), CANCEL}},
                 item = 0, menuNumber++, powerMenu = true, dirty = 2;
             else if (cross && focus == 6)
@@ -749,7 +750,7 @@ int main() {
                 status = std::string(tr("Update available: version ", "Доступно обновление: версия ")) + update.latest +
                          "  (github.com/" UPDATE_REPO "/releases)";
                 if (firstTimeToday(update.latest, ui::clockDate))
-                    notify((std::string(tr("A new version of Orbita is available: ", "Доступна новая версия Орбиты: ")) + update.latest).c_str());
+                    notify((std::string(tr("A new version of BetterOrbita is available: ", "Доступна новая версия BetterOrbita: ")) + update.latest).c_str());
             } else updateInfo = tr("latest version", "последняя версия");
             update.state = 0, dirty = 2;
         }

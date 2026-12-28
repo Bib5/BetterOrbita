@@ -24,6 +24,7 @@
 #include <unistd.h>
 #include <algorithm>
 #include <atomic>
+#include <fstream>
 #include <functional>
 #include <map>
 #include <set>
@@ -66,6 +67,7 @@ static std::string launched, left; // what was started, and how Orbita ended
 static bool wentBack;              // into the sandbox, before it ended
 // For a film time does not pass by itself: every picture takes 1/60 s, however long it took to draw.
 static FILE *film;
+static bool marked; // before every picture goes a Mark: for whoever puts words and sound to it
 static std::atomic<int64_t> filmTime{0};
 #define fopen(p, m) fopen(onMac(slowly(p)).c_str(), m)
 #define open(p, ...) open(onMac(p).c_str(), __VA_ARGS__)
@@ -98,11 +100,21 @@ bool Scene2D::InitFont(FT_Face *f, const char *path, int) {
 
 // ---- the console
 static std::atomic<unsigned> held{0};
-#ifdef WITH_DCORD
+static uint32_t script(); // of a film
+#if defined(WITH_DCORD) && !defined(STAND_IN)
 extern "C" uint32_t *host_front(void);
 extern "C" int host_flips(void);
 extern "C" uint32_t host_buttons(void) { return held; }
 #else
+#ifdef STAND_IN // a film with Dcord: something else draws its part, while the marks say "inside"
+static std::atomic<int64_t> insideUntil{0};
+namespace dcord {
+void show(const Host &) { insideUntil = filmTime + 200000; }
+bool shown() { return filmTime < insideUntil; }
+void hide() {}
+Now now() { Now n; return n.started = n.call = insideUntil > 0, n; }
+}
+#endif
 static uint32_t *pictures[16], *front;
 static std::atomic<int> flips{0};
 static int64_t due;
@@ -116,11 +128,19 @@ int sceVideoOutRegisterBuffers(int, int first, void *const *b, int n, const Orbi
     return 0;
 }
 static pthread_t drawing;
-static void filmUntil(int64_t t) { // the picture on the screen, again for every 1/60 s until then; never ahead of the real clock
-    static const int64_t real = us();
+struct Mark { char what[4]; uint32_t buttons, sounds, inside; }; // sounds: a bit for each of sfx::Sound; inside: Dcord has the screen
+static void filmUntil(int64_t t) { // the picture on the screen, again for every 1/60 s until then; no faster than the real clock
+    static int64_t last = 0;
     for (; filmTime < t; filmTime += 16667) {
+        if (marked && front) {
+            Mark m = {{'O', 'R', 'B', '1'}, script(), 0, dcord::shown()};
+            for (auto &v : sfx::voice)
+                if (v.sound != sfx::NONE) m.sounds |= 1u << v.sound, v.sound = sfx::NONE;
+            fwrite(&m, sizeof m, 1, film);
+        }
         if (front) fwrite(front, 4, 1920 * 1080, film);
-        while (us() - real < filmTime) usleep(500);
+        while (us() - last < 16667) usleep(500);
+        last = us();
     }
 }
 int sceVideoOutSubmitFlip(int, int i, uint32_t, int64_t) {
@@ -136,7 +156,7 @@ int sceKernelUsleep(unsigned n) {
     return 0;
 }
 int sceAudioOutInit(void) { return 0; }
-int sceAudioOutOpen(int, int, int, uint32_t, uint32_t, uint32_t) { return 1; }
+int sceAudioOutOpen(int, int, int, uint32_t, uint32_t, uint32_t) { return marked ? -1 : 1; } // without a port the sounds wait for the marks
 int sceAudioOutOutput(int, const void *) { return usleep(5333); }
 int sceAudioOutClose(int) { return 0; }
 int sceSystemServiceParamGetInt(int, int *v) { return *v = 1, 0; }
@@ -159,7 +179,14 @@ extern "C" {
 uint64_t sceKernelGetProcessTime(void) {
     if (film) return filmTime + 1000000;
     timespec t; clock_gettime(CLOCK_UPTIME_RAW, &t); return t.tv_sec * 1000000ull + t.tv_nsec / 1000; }
-static uint32_t script();
+int sceRtcGetCurrentClockLocalTime(TimeTable *t) { // only a film shows the time
+    if (!film) return -1;
+    const time_t now = ::time(0);
+    tm l;
+    localtime_r(&now, &l);
+    t->year = l.tm_year + 1900, t->month = l.tm_mon + 1, t->day = l.tm_mday, t->hour = l.tm_hour, t->minute = l.tm_min;
+    return 0;
+}
 int scePadReadState(int, OrbisPadData *d) {
     memset(d, 0, sizeof *d);
     d->buttons = film ? script() : held.load(), d->connected = 1, d->leftStick = {128, 128};
@@ -214,24 +241,38 @@ enum { CROSS = 0x4000, CIRCLE = 0x2000, OPTIONS = 8, UP = 0x10, RIGHT = 0x20, DO
 
 // The film: what is pressed and when, in seconds.
 struct Step { float at; uint32_t button; float hold; };
-static const Step STEPS[] = {{4.0f, RIGHT, .08f}, {4.8f, RIGHT, .08f}, {6.6f, DOWN, .08f}, {7.6f, RIGHT, .08f}, {8.3f, DOWN, .08f}, {9.0f, LEFT, .08f}, {9.7f, UP, .08f}, {10.4f, UP, .08f},
+static std::vector<Step> steps = {{4.0f, RIGHT, .08f}, {4.8f, RIGHT, .08f}, {6.6f, DOWN, .08f}, {7.6f, RIGHT, .08f}, {8.3f, DOWN, .08f}, {9.0f, LEFT, .08f}, {9.7f, UP, .08f}, {10.4f, UP, .08f},
     {11.4f, OPTIONS, .08f}, {12.4f, DOWN, .08f}, {12.9f, DOWN, .08f}, {13.4f, UP, .08f}, {14.0f, CIRCLE, .08f}, {14.8f, UP, .08f}, {15.4f, RIGHT, .08f}, {16.0f, CROSS, .12f}, {18.0f, R1, .08f},
     {20.0f, UP, .08f}, {20.5f, RIGHT, .08f}, {21.1f, RIGHT, .08f}, {21.9f, CROSS, .12f}, {23.0f, DOWN, .08f}, {23.6f, CIRCLE, .08f}, {24.4f, DOWN, .08f}, {25.0f, L1, .08f}, {25.8f, L1, .08f}, {28.0f, CROSS, .12f}};
 static uint32_t script() {
     const float now = filmTime / 1e6f;
-    for (const Step &s : STEPS)
+    for (const Step &s : steps)
         if (now >= s.at && now < s.at + s.hold) return s.button;
     return 0;
 }
+static float readSteps(const char *path) { // "12.5 DOWN" a line; other words are for whoever puts the film together, and END ends it
+    static const std::map<std::string, uint32_t> names = {{"CROSS", CROSS}, {"CIRCLE", CIRCLE}, {"OPTIONS", OPTIONS}, {"UP", UP}, {"RIGHT", RIGHT}, {"DOWN", DOWN}, {"LEFT", LEFT}, {"L1", L1}, {"R1", R1}};
+    std::ifstream in(path);
+    std::string line, what;
+    float at = 0, end = 30;
+    for (steps.clear(); std::getline(in, line);) {
+        std::istringstream words(line);
+        if (!(words >> at >> what)) continue;
+        if (names.count(what)) steps.push_back({at, names.at(what), what == "CROSS" ? .12f : .08f});
+        if (what == "END") end = at;
+    }
+    return end;
+}
 
 int main(int argc, char **argv) {
-    if (argc > 2) { // run film <file>: raw pictures, 60 a second
-        film = fopen(argv[2], "wb");
+    if (argc > 2) { // run film <file> [steps]: raw pictures, 60 a second; with a file of steps, those, and a Mark before every picture
+        const float end = argc > 3 ? readSteps(argv[3]) : 30;
+        marked = argc > 3, film = fopen(argv[2], "wb");
         pthread_t t;
         pthread_attr_t a;
         pthread_attr_init(&a), pthread_attr_setstacksize(&a, 8 << 20);
         pthread_create(&t, &a, [](void *) -> void * { return orbita_main(), nullptr; }, 0);
-        while (filmTime < 30000000) usleep(10000);
+        while (filmTime < end * 1e6f) usleep(10000);
         printf("film: %d pictures\n", (int)(filmTime / 16667)), fflush(stdout), _exit(0);
     }
     if (argc > 1) { // a crash: it has to end at once, with the place written down (run.sh looks at both)

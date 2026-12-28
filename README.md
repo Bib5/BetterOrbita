@@ -1,11 +1,14 @@
 <div align="center">
 
-# Orbita, with PS5-like motion and Dcord inside
+<img src="ps4/icon0.png" alt="" width="120">
+
+# BetterOrbita
 
 **A home screen for a jailbroken PS4 that looks and moves like the PS5's.**
-A fork of [Orbita by kiabi-design](https://github.com/kiabi-design/Ps5-ui-), who made the launcher. Please star the original too.
 
-<img src="docs/orbita.gif" alt="Moving through the games, opening a menu and changing tabs" width="100%">
+Based on **[Orbita by kiabi-design](https://github.com/kiabi-design/Ps5-ui-)**, who designed and wrote the launcher. [Please star the original too.](https://github.com/kiabi-design/Ps5-ui-)
+
+<img src="docs/betterorbita.gif" alt="Moving through the games, then opening Dcord from the Media tab" width="100%">
 
 </div>
 
@@ -13,10 +16,16 @@ The games in the pictures do not exist: their covers are drawn by [a small progr
 
 > [!WARNING]
 > - Tested on **one** console: an ordinary PS4 with firmware 14.02 and GoldHEN.
-> - To answer the PS button, Orbita puts a small service into `/system/vsh/app/IFPS00002`, as the original does. It writes there only when a file differs, and reads every file back. **Settings → Pin main menu** turns the service off.
-> - This fork is vibecoded: an AI (Claude) wrote the changes, and one person tested them on a real console.
+> - To answer the PS button, it puts a small service into `/system/vsh/app/IFPS00002`, as the original does. It writes there only when a file differs, and reads every file back. **Settings → Pin main menu** turns the service off.
+> - The changes are vibecoded: an AI (Claude) wrote them, and one person tested them on a real console.
 
-## What this fork changes
+## Install
+
+1. Download a package from [Releases](../../releases): **BetterOrbita** alone, or **BetterOrbita+Dcord** with the add-on. Install one of them, not both.
+2. Copy it to `/data/pkg` or a USB drive, and install it from GoldHEN's Package Installer. It takes the place of Orbita if you have that: they are the same app (IFPS00001).
+3. Open it with GoldHEN running. From then on the PS button opens it. **Power → Go to the PS4 home menu** gives the button back until you open it again.
+
+## What it adds to Orbita
 
 **Motion**, timed picture by picture against a video of a PS5 at 60 frames a second:
 
@@ -31,32 +40,42 @@ The games in the pictures do not exist: their covers are drawn by [a small progr
 - **Settings → Customize**: the background (game pictures, one colour, or your own picture from `/data/orbita/wallpaper.png` or `.jpg`), its colour and brightness, the outline, the order, and the tab it opens with.
 - Quiet music, made by the program itself. `/data/orbita/music.wav` replaces it, and **Settings → Music** turns it off.
 - The letters are the console's own font, read from the console. It is not in the package.
-- **Power → Go to the PS4 home menu** leaves Orbita, and the PS button with it, until you open it again.
 
-**Speed.** Measured on the console: a frame takes 9 to 14 ms on average, and 2 to 3 ms when only the outline moves; at 60 pictures a second there are 16.7 ms for each. A few single frames took longer, up to 69 ms. Only what changed is drawn, on four threads. The console is no longer asked about every title every 1.5 seconds, only about media apps every 15.
+**Speed.** Measured on the console on 28 December, in 6,236 pictures: 9.3 ms a picture on average, 17.9 ms with a menu open, and 1.7 ms when only the outline moves; at 60 pictures a second there are 16.7 ms for each, so a menu can miss some. The slowest single one took 156 ms. Only what changed is drawn, on four threads.
 
-**Dcord inside** (the `Orbita+Dcord` package). [Dcord PS4](https://github.com/Bib5/dcord-ps4), a Discord client, is one of the apps on the home screen: chat, calls, calls that go on in games, and sharing the screen. It opens without leaving Orbita, and the call goes on when you go back. The Dcord app itself is hidden from the list while it is inside. Read [its warnings](https://github.com/Bib5/dcord-ps4#readme) first: unofficial clients break Discord's Terms of Service, and calls in games work only on firmware 14.02.
+## The add-on: Dcord
 
-### Not confirmed on a console yet
+`BetterOrbita+Dcord` has [Dcord PS4](https://github.com/Bib5/dcord-ps4), a Discord client, as one of the apps on the home screen: chat, calls, calls that go on in games, and sharing the screen. It opens without leaving the home screen, and the call goes on when you go back. The Dcord app itself is hidden from the list while it is inside.
 
-These work in the simulator on a computer: **Customize**, the backgrounds that are sharp at once, and **Go to the PS4 home menu** since it was mended (before that, it once turned the console off).
+Read [its warnings](https://github.com/Bib5/dcord-ps4#readme) first: unofficial clients break Discord's Terms of Service, and calls in games work only on firmware 14.02.
 
-### What it does not have
+**Known problem:** after Dcord was used, the console sometimes does not go into rest mode: the light keeps pulsing white. Turn the console off instead. The cause is not known yet.
 
-This fork started from the original's code of 24 December 2026, before its version 2.20. The original's favourites, themes and start with the console are not here. The version numbers of the two have nothing to do with each other. Both are the same app (IFPS00001), so installing one replaces the other.
+## What the original has and this does not
+
+This started from Orbita's code of 24 December 2026, before its version 2.20: its favourites, themes and start with the console are not here. If you want those, use [the original](https://github.com/kiabi-design/Ps5-ui-/releases). The version numbers of the two have nothing to do with each other.
+
+## Credits
+
+- **[kiabi-design](https://github.com/kiabi-design)** made [Orbita](https://github.com/kiabi-design/Ps5-ui-): the launcher itself, its design, folders, trophies, patch menu, the PS button's service, and the picture on the icon. All of BetterOrbita stands on that work.
+- **[abhi245y](https://github.com/abhi245y)** made [dcord](https://github.com/abhi245y/dcord), the PS5 client that Dcord PS4 is a port of.
+- [Itemzflow](https://github.com/LightningMods/Itemzflow) by LightningMods: `jb.prx`, which came with Orbita.
+- [OpenOrbis](https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain), [GoldHEN](https://github.com/GoldHEN/GoldHEN), [stb](https://github.com/nothings/stb) and [SQLite](https://www.sqlite.org/).
+
+BetterOrbita is a fork of its own: kiabi-design has not reviewed or approved it. If something here is broken, please [say so here](../../issues), not to them.
 
 ## Build
 
 You need a Mac with Apple silicon and Rosetta, Homebrew's `llvm@18`, [OpenOrbis](https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain) 0.5.4 in `~/.local/openorbis`, and the [SQLite amalgamation](https://www.sqlite.org/download.html).
 
 ```bash
-SQLITE=<folder with sqlite3.c> bash ps4/build-mac.sh                    # ps4/build/Orbita-<version>.pkg
+SQLITE=<folder with sqlite3.c> bash ps4/build-mac.sh                    # ps4/build/BetterOrbita-<version>.pkg
 make -C ../dcord-ps4 inside                                             # dcord-ps4 1.1 or newer
-SQLITE=<...> DCORD=../dcord-ps4 bash ps4/build-mac.sh                   # ps4/build-dcord/Orbita+Dcord-<version>.pkg
+SQLITE=<...> DCORD=../dcord-ps4 bash ps4/build-mac.sh                   # ps4/build-dcord/BetterOrbita+Dcord-<version>.pkg
 ```
 
 `tools/run/run.sh` runs the real program on the Mac with a simulated console, checks it, and can film it. The original's `ps4/build.sh` and its GitHub workflow are unchanged and were not tried with this code.
 
 ## Licence
 
-[GPL-3.0](LICENSE), like the original. In `Orbita+Dcord`, the part from Dcord PS4 is AGPL-3.0-or-later; its source is [here](https://github.com/Bib5/dcord-ps4). Not affiliated with Sony or Discord.
+[GPL-3.0](LICENSE), like the original. In `BetterOrbita+Dcord`, the part from Dcord PS4 is AGPL-3.0-or-later; its source is [here](https://github.com/Bib5/dcord-ps4). Not affiliated with Sony or Discord.

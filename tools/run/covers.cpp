@@ -59,10 +59,38 @@ static void dunes(Canvas &c, float s, float x, float y) {
     const unsigned sand[] = {0xd98a4e, 0xb9683b, 0x8a4529};
     for (int i = 0; i < 3; i++) c.under([=](float u) { return y + (10 + 85 * i) * s + 60 * s * sinf(u / (230 * s) + 1.7f * i); }, sand[i]);
 }
+static void peaks(Canvas &c, float s, float x, float y) {
+    for (int i = 0; i < 3; i++) c.put([=](float u, float v) { const float d = fabsf(v - (y - (190 - 50 * i) * s - 40 * s * sinf(u / (150 * s) + i))) / (46 * s); return d < 1 ? (1 - d) * .5f : 0.f; }, i == 1 ? 0x8f7bff : 0x6ff2c4);
+    const struct { float at, high, wide; unsigned colour; } hills[] = {{-190, 150, 1.0f, 0x7f9bc4}, {170, 190, .9f, 0x9db5d6}, {-10, 260, .85f, 0xeef4fb}};
+    for (auto &h : hills) c.under([=](float u) { return y + 190 * s - (h.high * s - fabsf(u - x - h.at * s) * h.wide); }, h.colour);
+}
+static void lanterns(Canvas &c, float s, float x, float y) {
+    const struct { float u, v, r; } lamps[] = {{-150, 40, 54}, {0, -70, 78}, {150, 60, 62}, {-60, 150, 34}, {80, 170, 28}};
+    for (auto &l : lamps) c.glow(x + l.u * s, y + l.v * s, l.r * 3.4f * s, 0xffb04a, .55f);
+    for (auto &l : lamps) c.disc(x + l.u * s, y + l.v * s, l.r * s, 0xffd48a), c.bar(x + (l.u - l.r * .5f) * s, y + (l.v - l.r * 1.08f) * s, x + (l.u + l.r * .5f) * s, y + (l.v - l.r * .86f) * s, 0x7a3326), c.bar(x + (l.u - l.r * .5f) * s, y + (l.v + l.r * .86f) * s, x + (l.u + l.r * .5f) * s, y + (l.v + l.r * 1.08f) * s, 0x7a3326);
+}
+static void deep(Canvas &c, float s, float x, float y) {
+    c.glow(x, y - 160 * s, 460 * s, 0x8ff0ff, .5f);
+    for (int i = 0; i < 4; i++) c.ring(x, y + 40 * s, (60 + 52 * i) * s, (16 - 3 * i) * s, i % 2 ? 0x2fa7c9 : 0xc8fbff, .5f);
+    for (int i = 0; i < 9; i++) c.disc(x + 210 * s * sinf(i * 2.4f), y + (170 - 48 * i) * s, (18 - i * 1.3f) * s, 0xd9fbff, .7f);
+}
+static void cinema(Canvas &c, float s, float x, float y) { c.bar(x - 170 * s, y - 110 * s, x + 170 * s, y + 110 * s, 0xf7ead0), c.disc(x - 78 * s, y, 62 * s, 0x2a1d2e), c.disc(x + 78 * s, y, 62 * s, 0x2a1d2e), c.disc(x - 78 * s, y, 20 * s, 0xf7ead0), c.disc(x + 78 * s, y, 20 * s, 0xf7ead0); }
+static void radio(Canvas &c, float s, float x, float y) {
+    const float tall[] = {60, 130, 200, 120, 230, 150, 80};
+    for (int i = 0; i < 7; i++) c.bar(x + (i * 56 - 186) * s, y - tall[i] / 2 * s, x + (i * 56 - 150) * s, y + tall[i] / 2 * s, 0xfff4e0);
+}
+static void pixels(Canvas &c, float s, float x, float y) {
+    const unsigned dye[] = {0xff7a59, 0xffc145, 0x2ecc8f, 0x4d8dff, 0xb18cff, 0xf2f3f5};
+    for (int i = 0; i < 16; i++) c.bar(x + (i % 4 * 82 - 160) * s, y + (i / 4 * 82 - 160) * s, x + (i % 4 * 82 - 86) * s, y + (i / 4 * 82 - 86) * s, dye[(i * 5 + i / 4) % 6]);
+}
+static void keeper(Canvas &c, float s, float x, float y) { c.bar(x - 150 * s, y - 150 * s, x + 150 * s, y + 150 * s, 0xdfe7f2), c.bar(x - 80 * s, y - 150 * s, x + 80 * s, y - 40 * s, 0x5b6f8f), c.bar(x - 100 * s, y + 10 * s, x + 100 * s, y + 150 * s, 0xffffff), c.bar(x + 20 * s, y - 135 * s, x + 56 * s, y - 55 * s, 0xdfe7f2); }
 int main(int, char **argv) {
     const struct { const char *title, *name; unsigned top, bottom; void (*draw)(Canvas &, float, float, float); } games[] = {
         {"CUSA90001", "Harbor Lights", 0x2b2f63, 0xf08a5d, harbor}, {"CUSA90002", "Paper Comet", 0x10133a, 0x2d2f74, comet}, {"CUSA90003", "Circuit Garden", 0x06231d, 0x0f4636, circuit},
-        {"CUSA90004", "Red Orchard", 0x9fd6e8, 0xf3efd2, orchard}, {"CUSA90005", "Nine Rings", 0x1b1035, 0x472a7a, rings}, {"CUSA90006", "Glass Dunes", 0xf6b26b, 0xc9583f, dunes}};
+        {"CUSA90004", "Red Orchard", 0x9fd6e8, 0xf3efd2, orchard}, {"CUSA90005", "Nine Rings", 0x1b1035, 0x472a7a, rings}, {"CUSA90006", "Glass Dunes", 0xf6b26b, 0xc9583f, dunes},
+        {"CUSA90007", "Snow Signal", 0x0b1836, 0x2b4a7a, peaks}, {"CUSA90008", "Paper Lanterns", 0x1a1030, 0x5a2338, lanterns}, {"CUSA90009", "Deep Current", 0x0b4a6b, 0x04182c, deep},
+        {"CUSA91001", "Tiny Cinema", 0x8c2f45, 0x3a1430, cinema}, {"CUSA91002", "Radio Nine", 0xff9a5a, 0xd1495b, radio},
+        {"HOME00001", "Pixel Paint", 0x23263a, 0x12131f, pixels}, {"HOME00002", "Save Keeper", 0x2f6f8f, 0x173449, keeper}};
     FILE *names = fopen(argv[2], "w");
     for (auto &g : games) {
         const std::string folder = std::string(argv[1]) + "/" + g.title;
