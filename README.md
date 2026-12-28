@@ -15,7 +15,7 @@ Based on **[Orbita by kiabi-design](https://github.com/kiabi-design/Ps5-ui-)**, 
 The games in the pictures do not exist: their covers are drawn by [a small program](tools/run/covers.cpp), so that no real game's art is here.
 
 > [!WARNING]
-> - Tested on **one** console: an ordinary PS4 with firmware 14.02 and GoldHEN.
+> - Tested on **one** console: an ordinary PS4 with firmware 14.02 and GoldHEN. That was version 2.48, the same program under its old name. **2.50 itself has only run in the simulator so far**; please say how it goes.
 > - To answer the PS button, it puts a small service into `/system/vsh/app/IFPS00002`, as the original does. It writes there only when a file differs, and reads every file back. **Settings → Pin main menu** turns the service off.
 > - The changes are vibecoded: an AI (Claude) wrote them, and one person tested them on a real console.
 
@@ -47,7 +47,17 @@ The games in the pictures do not exist: their covers are drawn by [a small progr
 
 `BetterOrbita+Dcord` has [Dcord PS4](https://github.com/Bib5/dcord-ps4), a Discord client, as one of the apps on the home screen: chat, calls, calls that go on in games, and sharing the screen. It opens without leaving the home screen, and the call goes on when you go back. The Dcord app itself is hidden from the list while it is inside.
 
-**Want to help it run on more consoles?** In Dcord, **Settings → Privacy → Share logs** sends its own logs, and how fast this home screen draws, to the project once a day. It is off unless you turn it on, and [no messages, names or accounts are in it](https://github.com/Bib5/dcord-ps4#share-logs). `BetterOrbita` without Dcord sends nothing.
+### Share logs, if you want to help
+
+There is one PS4 to test on. If you want to contribute, turn on **Settings → Privacy → Share logs** in Dcord. **It is off unless you turn it on**, and `BetterOrbita` without Dcord sends nothing at all.
+
+- **Once a day it sends** firmware, PS4 or Pro, how fast things are drawn, memory, errors, and the codes of the games that were started (like CUSA00419).
+- **It does not send** messages, names, anything about the account, Discord's numbers for people and channels, or IP addresses.
+- What went last stays on the console, word for word, in `/data/ps4-discord-report.txt`.
+- It goes through a small program at Cloudflare into a private repository on GitHub. Cloudflare sees your IP address, as any site you visit does; the program does not write it down.
+
+### Before you use it
+
 
 Read [its warnings](https://github.com/Bib5/dcord-ps4#readme) first: unofficial clients break Discord's Terms of Service, and calls in games work only on firmware 14.02.
 
@@ -80,4 +90,4 @@ SQLITE=<...> DCORD=../dcord-ps4 bash ps4/build-mac.sh                   # ps4/bu
 
 ## Licence
 
-[GPL-3.0](LICENSE), like the original. In `BetterOrbita+Dcord`, the part from Dcord PS4 is AGPL-3.0-or-later; its source is [here](https://github.com/Bib5/dcord-ps4). Not affiliated with Sony or Discord.
+[GPL-3.0](LICENSE), like the original. In `BetterOrbita+Dcord`, the part from Dcord PS4 is AGPL-3.0-or-later. Its source is attached to each [release](../../releases), in the version that is inside; the project is [here](https://github.com/Bib5/dcord-ps4). Not affiliated with Sony or Discord.
