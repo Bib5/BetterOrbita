@@ -47,6 +47,8 @@ The games in the pictures do not exist: their covers are drawn by [a small progr
 
 `BetterOrbita+Dcord` has [Dcord PS4](https://github.com/Bib5/dcord-ps4), a Discord client, as one of the apps on the home screen: chat, calls, calls that go on in games, and sharing the screen. It opens without leaving the home screen, and the call goes on when you go back. The Dcord app itself is hidden from the list while it is inside.
 
+**Want to help it run on more consoles?** In Dcord, **Settings → Privacy → Share logs** sends its own logs, and how fast this home screen draws, to the project once a day. It is off unless you turn it on, and [no messages, names or accounts are in it](https://github.com/Bib5/dcord-ps4#share-logs). `BetterOrbita` without Dcord sends nothing.
+
 Read [its warnings](https://github.com/Bib5/dcord-ps4#readme) first: unofficial clients break Discord's Terms of Service, and calls in games work only on firmware 14.02.
 
 **Known problem:** after Dcord was used, the console sometimes does not go into rest mode: the light keeps pulsing white. Turn the console off instead. The cause is not known yet.
@@ -70,7 +72,7 @@ You need a Mac with Apple silicon and Rosetta, Homebrew's `llvm@18`, [OpenOrbis]
 
 ```bash
 SQLITE=<folder with sqlite3.c> bash ps4/build-mac.sh                    # ps4/build/BetterOrbita-<version>.pkg
-make -C ../dcord-ps4 inside                                             # dcord-ps4 1.1 or newer
+make -C ../dcord-ps4 inside                                             # dcord-ps4 1.2 or newer
 SQLITE=<...> DCORD=../dcord-ps4 bash ps4/build-mac.sh                   # ps4/build-dcord/BetterOrbita+Dcord-<version>.pkg
 ```
 
